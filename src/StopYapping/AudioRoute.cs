@@ -83,10 +83,10 @@ internal sealed class AudioRoute : IDisposable
     private Exception? failure;
     private int stopping;
 
-    public static AudioEndpoint[] List(DataFlow flow)
+    public static AudioEndpoint[] List(DataFlow flow, DeviceState state = DeviceState.Active)
     {
         using var devices = new MMDeviceEnumerator();
-        return devices.EnumerateAudioEndPoints(flow, DeviceState.Active).Select(device =>
+        return devices.EnumerateAudioEndPoints(flow, state).Select(device =>
         {
             using (device)
                 return new AudioEndpoint(device.ID, device.FriendlyName);

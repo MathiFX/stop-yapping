@@ -21,6 +21,8 @@ You’ll need a Windows 11 x64 PC and [Vowen](https://vowen.ai/) with its local 
 
 Stop Yapping can start when you sign in. You can pause it from its icon by the clock. If Windows tucks it away, look under the tray arrow.
 
+Windows builds after 0.2.1 can also help Vowen detect calls that use the virtual mic. Turn on **Meeting detection** in Vowen. In **Stop Yapping → Settings → Vowen meeting detection**, choose **Use CABLE Output**, then restart Vowen. Choose **Restore Windows default** and restart Vowen to switch its detector back.
+
 ## 🍎 Set it up on a Mac
 
 You’ll need macOS 13 Ventura or later (Apple silicon or Intel) and [Vowen](https://vowen.ai/) with its local CLI integration turned on.
