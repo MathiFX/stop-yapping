@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace StopYapping;
 
@@ -7,6 +8,9 @@ internal sealed class SettingsWindow : Form
     private readonly ComboBox microphones = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly NumericUpDown milliseconds = new() { Minimum = 60, Maximum = 500, Increment = 10, Width = 100 };
     private readonly Label routeStatus = Caption("");
+    private readonly Label detectionStatus = Caption("");
+    private readonly Button detectionButton = new() { AutoSize = true };
+    private MeetingDetectionInput? detectionInput;
 
     public SettingsWindow(AudioEndpoint[] inputs, AudioEndpoint? selected, int delayMs, bool cableInstalled)
     {
@@ -49,6 +53,17 @@ internal sealed class SettingsWindow : Form
             fields.Controls.Add(link);
         }
 
+        fields.Controls.Add(Caption("Vowen meeting detection"));
+        fields.Controls.Add(detectionStatus);
+        fields.Controls.Add(detectionButton);
+        detectionButton.Click += (_, _) => RefreshMeetingDetection(detectionInput switch
+        {
+            MeetingDetectionInput.WindowsDefault => true,
+            MeetingDetectionInput.Cable => false,
+            _ => null
+        });
+        Shown += (_, _) => RefreshMeetingDetection();
+
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -75,6 +90,33 @@ internal sealed class SettingsWindow : Form
     {
         routeStatus.Text = value;
         routeStatus.Visible = !string.IsNullOrEmpty(value);
+    }
+
+    private void RefreshMeetingDetection(bool? useCable = null)
+    {
+        detectionInput = null;
+        detectionButton.Text = "Check again";
+        try
+        {
+            detectionInput = useCable is bool enabled ? VowenMeetingDetection.UseCable(enabled) : VowenMeetingDetection.Read();
+            (detectionButton.Text, detectionStatus.Text) = detectionInput switch
+            {
+                MeetingDetectionInput.WindowsDefault => ("Use CABLE Output", "Vowen checks your Windows default microphone. Use the cable to detect calls that use CABLE Output."),
+                MeetingDetectionInput.Cable => ("Restore Windows default", "Vowen is configured to detect calls that use CABLE Output."),
+                _ => ("Check again", "Vowen's detector already has a custom Windows input.")
+            };
+            if (useCable.HasValue)
+                detectionStatus.Text += " Restart Vowen to apply.";
+        }
+        catch (InvalidOperationException error)
+        {
+            detectionStatus.Text = error.Message;
+        }
+        catch (Exception error) when (error is COMException or DllNotFoundException or EntryPointNotFoundException or UnauthorizedAccessException)
+        {
+            Trace.WriteLine(error.Message, "Stop Yapping");
+            detectionStatus.Text = "Windows could not read or change Vowen's detection input.";
+        }
     }
 
     private static Label Caption(string value) => new()
