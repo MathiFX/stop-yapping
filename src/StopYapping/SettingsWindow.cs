@@ -8,11 +8,18 @@ internal sealed class SettingsWindow : Form
     private readonly ComboBox microphones = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly NumericUpDown milliseconds = new() { Minimum = 60, Maximum = 500, Increment = 10, Width = 100 };
     private readonly Label routeStatus = Caption("");
+    private readonly CheckBox discordMuteEnabled = new() { Text = "Mute in Discord while dictating", AutoSize = true };
+    private readonly CheckBox musicEnabled = new()
+    {
+        Text = $"Play music after {DictationMusic.StartDelaySeconds} seconds of dictation",
+        AutoSize = true
+    };
+    private readonly Label musicFile = Caption("");
     private readonly Label detectionStatus = Caption("");
     private readonly Button detectionButton = new() { AutoSize = true };
     private MeetingDetectionInput? detectionInput;
 
-    public SettingsWindow(AudioEndpoint[] inputs, AudioEndpoint? selected, int delayMs, bool cableInstalled)
+    public SettingsWindow(AudioEndpoint[] inputs, AudioEndpoint? selected, Preferences preferences, bool cableInstalled)
     {
         Text = "Stop Yapping settings";
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -40,7 +47,7 @@ internal sealed class SettingsWindow : Form
         microphones.SelectedItem = selected;
         fields.Controls.Add(microphones);
         fields.Controls.Add(Caption("First-word protection (ms)"));
-        milliseconds.Value = delayMs;
+        milliseconds.Value = preferences.DelayMs;
         fields.Controls.Add(milliseconds);
         fields.Controls.Add(Caption("Increase this if the start of your dictation slips through."));
         fields.Controls.Add(Caption(cableInstalled
@@ -52,6 +59,16 @@ internal sealed class SettingsWindow : Form
             link.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true });
             fields.Controls.Add(link);
         }
+
+        discordMuteEnabled.Checked = preferences.DiscordMuteEnabled;
+        fields.Controls.Add(discordMuteEnabled);
+        MusicPath = preferences.MusicPath;
+        musicEnabled.Checked = preferences.MusicEnabled;
+        fields.Controls.Add(musicEnabled);
+        musicFile.Text = Path.GetFileName(MusicPath) ?? "No audio file selected";
+        fields.Controls.Add(musicFile);
+        var chooseMusic = new Button { Text = "Choose audio file…", AutoSize = true };
+        fields.Controls.Add(chooseMusic);
 
         fields.Controls.Add(Caption("Vowen meeting detection"));
         fields.Controls.Add(detectionStatus);
@@ -73,9 +90,17 @@ internal sealed class SettingsWindow : Form
             WrapContents = false,
             Margin = new Padding(0, 10, 0, 0)
         };
-        var save = new Button { Text = "Save", DialogResult = DialogResult.OK, AutoSize = true, Enabled = Microphone is not null };
+        var save = new Button { Text = "Save", DialogResult = DialogResult.OK, AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-        microphones.SelectedIndexChanged += (_, _) => save.Enabled = Microphone is not null;
+        void UpdateSave() => save.Enabled = Microphone is not null && (!MusicEnabled || MusicPath is not null);
+        microphones.SelectedIndexChanged += (_, _) => UpdateSave();
+        musicEnabled.CheckedChanged += (_, _) => UpdateSave();
+        chooseMusic.Click += (_, _) =>
+        {
+            ChooseMusic();
+            UpdateSave();
+        };
+        UpdateSave();
         buttons.Controls.Add(save);
         buttons.Controls.Add(cancel);
         fields.Controls.Add(buttons);
@@ -86,6 +111,36 @@ internal sealed class SettingsWindow : Form
 
     public AudioEndpoint? Microphone => microphones.SelectedItem as AudioEndpoint;
     public int DelayMs => (int)milliseconds.Value;
+    public bool MusicEnabled => musicEnabled.Checked;
+    public bool DiscordMuteEnabled => discordMuteEnabled.Checked;
+    public string? MusicPath { get; private set; }
+
+    private void ChooseMusic()
+    {
+        using var picker = new OpenFileDialog
+        {
+            Title = "Choose music for dictation",
+            Filter = "Audio files (*.mp3;*.wav;*.m4a)|*.mp3;*.wav;*.m4a",
+            CheckFileExists = true
+        };
+        if (picker.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            using var file = new LoopingMusicFile(picker.FileName);
+            MusicPath = picker.FileName;
+            musicFile.Text = Path.GetFileName(MusicPath);
+            musicEnabled.Checked = true;
+        }
+        catch (Exception error)
+        {
+            Trace.WriteLine(error.Message, "Stop Yapping");
+            MessageBox.Show(this, "Could not open this audio file. Choose an MP3, WAV or M4A file.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
     internal void UpdateRouteStatus(string? value)
     {
         routeStatus.Text = value;

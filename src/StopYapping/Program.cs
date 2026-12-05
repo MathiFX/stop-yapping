@@ -32,8 +32,13 @@ internal static class Program
     }
 }
 
-internal sealed record Preferences(string? MicrophoneId = null, int DelayMs = 180, bool Paused = false)
+internal sealed record Preferences(string? MicrophoneId = null, int DelayMs = 180, bool Paused = false,
+    bool MusicEnabled = false, string? MusicPath = null,
+    double MusicFadeSeconds = Preferences.DefaultMusicFadeSeconds, double MusicGain = Preferences.DefaultMusicGain,
+    bool DiscordMuteEnabled = false)
 {
+    public const double DefaultMusicFadeSeconds = 1.5;
+    public const double DefaultMusicGain = 0.16;
     private static readonly string Location = Path.Combine(SettingsFolder(), "settings.json");
 
     private static string SettingsFolder()
@@ -52,7 +57,12 @@ internal sealed record Preferences(string? MicrophoneId = null, int DelayMs = 18
         try
         {
             var values = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Location));
-            return values is null ? new() : values with { DelayMs = Math.Clamp(values.DelayMs, 60, 500) };
+            return values is null ? new() : values with
+            {
+                DelayMs = Math.Clamp(values.DelayMs, 60, 500),
+                MusicFadeSeconds = Math.Clamp(values.MusicFadeSeconds, 0, 10),
+                MusicGain = Math.Clamp(values.MusicGain, 0, 8)
+            };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -81,6 +91,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly VowenMonitor monitor = new(Program.DiscoveryPath);
     private readonly CancellationTokenSource stop = new();
     private readonly Task monitoring;
+    private readonly DiscordMute discordMute = new();
+    private readonly DictationProtection protection = new(TimeProvider.System);
+    private readonly Task discordMonitoring;
     private Preferences preferences = Preferences.Load();
     private VowenState vowen;
     private AudioRoute? route;
@@ -106,6 +119,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add("Quit", null, (_, _) => ExitThread());
         tray.DoubleClick += (_, _) => ShowSettings();
         monitoring = Task.Run(() => monitor.RunAsync(UpdateVowen, stop.Token));
+        discordMonitoring = Task.Run(() => discordMute.RunAsync(stop.Token));
         refresh.Tick += (_, _) =>
         {
             RefreshState();
@@ -121,11 +135,13 @@ internal sealed class TrayApp : ApplicationContext
         lock (stateLock)
         {
             vowen = newState;
-            route?.Buffer.SetBlocked(ShouldMute);
+            protection.Observe(newState);
+            route?.SetDictating(ShouldMute);
+            discordMute.SetRequested(preferences.DiscordMuteEnabled && ShouldMute);
         }
     }
 
-    private bool ShouldMute => !preferences.Paused && vowen == VowenState.Recording;
+    private bool ShouldMute => !preferences.Paused && protection.Active;
 
     private void RefreshState()
     {
@@ -142,12 +158,17 @@ internal sealed class TrayApp : ApplicationContext
         {
             label = route is null ? audioStatus
                 : preferences.Paused ? "Automatic muting paused"
+                : ShouldMute && vowen == VowenState.Unavailable ? "Vowen disconnected · Virtual mic stays muted"
                 : ShouldMute ? "Virtual mic muted while you dictate"
                 : vowen == VowenState.Unavailable ? "Vowen unavailable"
                 : "";
             pause.Text = preferences.Paused ? "Resume automatic muting" : "Pause automatic muting";
         }
 
+        if (route?.MusicFailure is not null)
+            label = label.Length > 0 ? label + " · Music unavailable" : "Music unavailable · Choose an audio file in Settings";
+        if (discordMute.Unavailable && ShouldMute)
+            label = label.Length > 0 ? "Discord mute unavailable · " + label : "Discord mute unavailable";
         status.Text = label;
         status.Visible = label.Length > 0;
         statusDivider.Visible = label.Length > 0;
@@ -176,10 +197,12 @@ internal sealed class TrayApp : ApplicationContext
                 return;
             }
 
-            candidate = new AudioRoute(input.Id, cable.Id, preferences.DelayMs, true);
+            string? musicPath = preferences.MusicEnabled ? preferences.MusicPath : null;
+            candidate = new AudioRoute(input.Id, cable.Id, preferences.DelayMs, true, musicPath,
+                preferences.MusicFadeSeconds, preferences.MusicGain);
             lock (stateLock)
             {
-                candidate.Buffer.SetBlocked(ShouldMute);
+                candidate.SetDictating(ShouldMute);
                 route = candidate;
             }
             candidate.Start();
@@ -221,7 +244,8 @@ internal sealed class TrayApp : ApplicationContext
         lock (stateLock)
         {
             preferences = preferences with { Paused = !preferences.Paused };
-            route?.Buffer.SetBlocked(ShouldMute);
+            route?.SetDictating(ShouldMute);
+            discordMute.SetRequested(preferences.DiscordMuteEnabled && ShouldMute);
         }
         TrySave();
         RefreshState();
@@ -249,7 +273,7 @@ internal sealed class TrayApp : ApplicationContext
         try
         {
             var inputs = AudioRoute.List(DataFlow.Capture).Where(endpoint => !AudioRoute.IsCable(endpoint)).ToArray();
-            using var form = new SettingsWindow(inputs, GetInput(inputs), preferences.DelayMs, AudioRoute.FindCable() is not null)
+            using var form = new SettingsWindow(inputs, GetInput(inputs), preferences, AudioRoute.FindCable() is not null)
             {
                 Icon = appIcon
             };
@@ -259,7 +283,20 @@ internal sealed class TrayApp : ApplicationContext
                 return;
 
             lock (stateLock)
-                preferences = preferences with { MicrophoneId = form.Microphone!.Id, DelayMs = form.DelayMs };
+            {
+                bool sameTrack = string.Equals(preferences.MusicPath, form.MusicPath, StringComparison.OrdinalIgnoreCase);
+                preferences = preferences with
+                {
+                    MicrophoneId = form.Microphone!.Id,
+                    DelayMs = form.DelayMs,
+                    MusicEnabled = form.MusicEnabled,
+                    MusicPath = form.MusicPath,
+                    MusicFadeSeconds = sameTrack ? preferences.MusicFadeSeconds : Preferences.DefaultMusicFadeSeconds,
+                    MusicGain = sameTrack ? preferences.MusicGain : Preferences.DefaultMusicGain,
+                    DiscordMuteEnabled = form.DiscordMuteEnabled
+                };
+                discordMute.SetRequested(preferences.DiscordMuteEnabled && ShouldMute);
+            }
             TrySave();
             StopRoute();
             nextAttempt = 0;
@@ -286,7 +323,11 @@ internal sealed class TrayApp : ApplicationContext
         refresh.Stop();
         tray.Visible = false;
         stop.Cancel();
-        try { monitoring.GetAwaiter().GetResult(); }
+        try
+        {
+            monitoring.GetAwaiter().GetResult();
+            discordMonitoring.Wait(1500);
+        }
         finally
         {
             StopRoute();
