@@ -80,6 +80,9 @@ internal sealed class AudioRoute : IDisposable
     private readonly MMDevice output;
     private readonly WasapiCapture capture;
     private readonly WasapiOut playback;
+    private readonly LoopingMusicFile? musicFile;
+    private readonly DictationMusic? music;
+    private readonly Exception? musicSetupError;
     private Exception? failure;
     private int stopping;
 
@@ -117,7 +120,8 @@ internal sealed class AudioRoute : IDisposable
         return match ?? (selectedId is null && inputs.Length == 1 ? inputs[0] : null);
     }
 
-    public AudioRoute(string inputId, string outputId, int delayMs, bool initiallyMuted)
+    public AudioRoute(string inputId, string outputId, int delayMs, bool initiallyMuted, string? musicPath,
+        double musicFadeSeconds, double musicGain)
     {
         using var devices = new MMDeviceEnumerator();
         input = devices.GetDevice(inputId);
@@ -125,6 +129,21 @@ internal sealed class AudioRoute : IDisposable
         capture = new WasapiCapture(input, true, 15);
         playback = new WasapiOut(output, AudioClientShareMode.Shared, true, 15);
         Buffer = new DelayedMicrophone(capture.WaveFormat, delayMs, initiallyMuted);
+        if (musicPath is not null)
+        {
+            try
+            {
+                ISampleProvider voice = Buffer.ToSampleProvider();
+                var file = new LoopingMusicFile(musicPath);
+                musicFile = file;
+                music = new DictationMusic(voice, () => file.Restart(voice.WaveFormat), TimeProvider.System,
+                    musicFadeSeconds, musicGain);
+            }
+            catch (Exception error)
+            {
+                musicSetupError = error;
+            }
+        }
         capture.DataAvailable += (_, data) => Buffer.Write(data.Buffer, data.BytesRecorded);
         capture.RecordingStopped += (_, state) => OnStopped(state.Exception);
         playback.PlaybackStopped += (_, state) => OnStopped(state.Exception);
@@ -132,10 +151,17 @@ internal sealed class AudioRoute : IDisposable
 
     public DelayedMicrophone Buffer { get; }
     public Exception? Failure => Volatile.Read(ref failure);
+    public Exception? MusicFailure => musicSetupError ?? music?.Failure;
+
+    public void SetDictating(bool value)
+    {
+        Buffer.SetBlocked(value);
+        music?.SetDictating(value);
+    }
 
     public void Start()
     {
-        playback.Init(Buffer);
+        playback.Init(music?.ToWaveProvider() ?? Buffer);
         capture.StartRecording();
         playback.Play();
     }
@@ -152,11 +178,15 @@ internal sealed class AudioRoute : IDisposable
         try { playback.Dispose(); }
         finally
         {
-            try { capture.Dispose(); }
+            try { musicFile?.Dispose(); }
             finally
             {
-                output.Dispose();
-                input.Dispose();
+                try { capture.Dispose(); }
+                finally
+                {
+                    output.Dispose();
+                    input.Dispose();
+                }
             }
         }
     }

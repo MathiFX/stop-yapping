@@ -21,7 +21,13 @@ You’ll need a Windows 11 x64 PC and [Vowen](https://vowen.ai/) with its local 
 
 Stop Yapping can start when you sign in. You can pause it from its icon by the clock. If Windows tucks it away, look under the tray arrow.
 
-Windows builds after 0.2.1 can also help Vowen detect calls that use the virtual mic. Turn on **Meeting detection** in Vowen. In **Stop Yapping → Settings → Vowen meeting detection**, choose **Use CABLE Output**, then restart Vowen. Choose **Restore Windows default** and restart Vowen to switch its detector back.
+### Options in Windows builds after 0.2.1
+
+- **Discord mute indicator** · Enable **Mute in Discord while dictating** to use the desktop client's own mute control. The control is recognized in English and Italian. Stop Yapping restores the microphone if it muted it.
+- **Music during dictation** · In **Stop Yapping → Settings**, choose a local MP3, WAV or M4A file and enable **Play music after 5 seconds of dictation**. The music fades in on the call mic and fades out under your returning voice. Turn off native Discord mute if you want people in Discord to hear the music.
+- **Vowen meeting detection** · Turn on **Meeting detection** in Vowen. In **Stop Yapping → Settings → Vowen meeting detection**, choose **Use CABLE Output**, then restart Vowen. Choose **Restore Windows default** and restart Vowen to switch its detector back.
+
+If Stop Yapping loses contact with Vowen during a dictation, it keeps the call mic muted until it can confirm you're done. Choose **Pause automatic muting** from the tray if you need to open the mic manually.
 
 ## 🍎 Set it up on a Mac
 
